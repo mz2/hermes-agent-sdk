@@ -25,14 +25,17 @@ upstream Python package version can lag the release tag.
 Run `bash scripts/release-channels` to preview the channels. Stable releases
 start at 1.0.0 and follow the [upstream tag format](https://github.com/NousResearch/hermes-agent/blob/v1.1.0/hermes_cli/update_channel.py).
 This excludes date tags, canaries and prereleases. The upload workflow checks the
-public channel map and requests new version tracks before building. The
-Store must allow these tracks. To create them manually, run
+public channel map and requests new version tracks before building. If the Store reports
+missing guardrails, the workflow warns and publishes only to `latest/stable`.
+Request major and major.minor guardrails for `hermes-agent` from the Store
+maintainers, then rerun the workflow on `latest`. To create the tracks
+manually, run
 
 ```bash
 sdkcraft create-track hermes-agent --track 1 --track 1.1
 ```
 
 A push to `latest` or a manual upload workflow run on that branch publishes
-each artifact once to all three channels. Keep `main` in sync except for
+each artifact once to the selected channels. Keep `main` in sync except for
 `VERSION`. The scheduled Renovate workflow reads its configuration on
 `main` and proposes version changes against `latest`.

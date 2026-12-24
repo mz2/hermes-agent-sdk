@@ -18,30 +18,33 @@ jobs:
       release: ${{ steps.tracks.outputs.release }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - id: tracks
-        run: |
-          bash tests/test-channels.sh
-          channels=$(bash scripts/release-channels)
-          echo "release=$channels" >> "$GITHUB_OUTPUT"
-          published=$(curl -fsS --retry 3 'https://api.charmhub.io/v2/sdks/info/hermes-agent?fields=channel-map' |
-            jq -r '.["channel-map"][].channel.track' | sort -u)
-          IFS=, read -ra targets <<< "$channels"
-          for target in "${targets[@]:1}"; do
-            track=${target%/*}
-            if ! grep -Fxq "$track" <<< "$published"; then
-              echo "$track" >> "$RUNNER_TEMP/hermes-tracks"
-            fi
-          done
-          if [[ -s "$RUNNER_TEMP/hermes-tracks" ]]; then echo "create=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Create new version tracks
-        if: steps.tracks.outputs.create == 'true'
+      - name: Install sdkcraft
+        run: sudo snap install sdkcraft --classic
+      - run: bash tests/test-channels.sh
+      - name: Prepare stable channels
+        id: tracks
         env:
           SDKCRAFT_STORE_CREDENTIALS: ${{ secrets.SDKCRAFT_STORE_CREDENTIALS_PROD }}
         run: |
-          sudo snap install sdkcraft --classic
-          while read -r track; do
-            sdkcraft create-track hermes-agent --track "$track"
-          done < "$RUNNER_TEMP/hermes-tracks"
+          channels=$(bash scripts/release-channels)
+          published=$(curl -fsS --retry 3 'https://api.charmhub.io/v2/sdks/info/hermes-agent?fields=channel-map' |
+            jq -r '.["channel-map"][].channel.track' | sort -u)
+          IFS=, read -ra targets <<< "$channels"
+          missing=()
+          for target in "${targets[@]:1}"; do
+            track=${target%/*}
+            if ! grep -Fxq "$track" <<< "$published"; then
+              missing+=(--track "$track")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            if ! sdkcraft create-track hermes-agent "${missing[@]}" 2>&1 | tee "$RUNNER_TEMP/track-result"; then
+              grep -q 'missing-guardrails:' "$RUNNER_TEMP/track-result" || exit 1
+              echo "::warning::The Store requires track guardrails. Publishing to latest/stable only."
+              channels=latest/stable
+            fi
+          fi
+          echo "release=$channels" >> "$GITHUB_OUTPUT"
 
   # amd64 — GitHub-hosted ubuntu-latest. Has passwordless sudo, so we can
   # install LXD and sdkcraft per-run. Free for public repos; counts against
@@ -75,7 +78,6 @@ jobs:
           for sdk in *.sdk; do
             sdkcraft --verbose upload "$sdk" --release "$CHANNELS"
           done
-          if [[ -s "$RUNNER_TEMP/hermes-tracks" ]]; then echo "create=true" >> "$GITHUB_OUTPUT"; fi
 
   # arm64 — self-hosted ozymandias runner. The runner user (`runner`) needs
   # one-time host setup (run once by operator with sudo):
@@ -108,4 +110,3 @@ jobs:
           for sdk in *.sdk; do
             sdkcraft --verbose upload "$sdk" --release "$CHANNELS"
           done
-          if [[ -s "$RUNNER_TEMP/hermes-tracks" ]]; then echo "create=true" >> "$GITHUB_OUTPUT"; fi
