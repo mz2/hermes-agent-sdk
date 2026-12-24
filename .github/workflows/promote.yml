@@ -1,0 +1,58 @@
+name: Promote SDK
+
+on:
+  workflow_dispatch:
+    inputs:
+      revisions:
+        description: Four tested latest/edge revisions, separated by spaces
+        type: string
+        required: true
+
+concurrency:
+  group: hermes-sdk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    if: github.ref == 'refs/heads/latest'
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check both edge packages on this architecture
+        env:
+          REVISIONS: ${{ inputs.revisions }}
+        run: bash scripts/test-edge "$REVISIONS"
+
+  promote:
+    needs: smoke-test
+    if: github.ref == 'refs/heads/latest'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Validate tested edge revisions
+        env:
+          REVISIONS: ${{ inputs.revisions }}
+        run: |
+          bash scripts/release-channels
+          curl -fsS --retry 3 'https://api.charmhub.io/v2/sdks/info/hermes-agent?fields=channel-map,version' |
+            python3 scripts/check-edge-revisions "$REVISIONS" > "$RUNNER_TEMP/revisions"
+          cat "$RUNNER_TEMP/revisions"
+      - name: Install sdkcraft
+        run: sudo snap install sdkcraft --classic
+      - name: Release the verified revisions to latest/stable
+        env:
+          SDKCRAFT_STORE_CREDENTIALS: ${{ secrets.SDKCRAFT_STORE_CREDENTIALS_PROD }}
+        run: |
+          while read -r revision _; do
+            sdkcraft release hermes-agent "$revision" latest/stable </dev/null
+          done < "$RUNNER_TEMP/revisions"

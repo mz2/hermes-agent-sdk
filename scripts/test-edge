@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Run on a native runner with no Store credentials.
+set -euo pipefail
+version=$(cat VERSION)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+curl -fsS --retry 3 'https://api.charmhub.io/v2/sdks/info/hermes-agent?fields=channel-map,version' |
+    python3 scripts/check-edge-revisions "$1" > "$work/edge"
+count=0
+while read -r revision base arch digest url; do
+    [[ $arch == "$(dpkg --print-architecture)" ]] || continue
+    echo "Testing revision $revision for Ubuntu $base on $arch"
+    curl -fsSL --retry 3 "$url" -o "$work/sdk"
+    [[ $(openssl dgst -sha3-384 -r "$work/sdk" | cut -d' ' -f1) == "$digest" ]]
+    sdk="$work/$revision"
+    mkdir "$sdk"
+    tar --zstd -xf "$work/sdk" -C "$sdk"
+    for field in "name: hermes-agent" "version: $version" "base: ubuntu@$base" "architecture: $arch"; do
+        grep -Fx "$field" "$sdk/meta/sdk.yaml"
+    done
+    "$sdk/bin/hermes" --version | grep -F "Hermes Agent v$version "
+    count=$((count + 1))
+done < "$work/edge"
+[[ $count == 2 ]]

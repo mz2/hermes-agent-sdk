@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Check the entire edge matrix before printing any download details."""
+import json
+from pathlib import Path
+import sys
+
+
+def check(entries, version, tested):
+    required = {
+        ("ubuntu", base, arch)
+        for base in ("24.04", "26.04")
+        for arch in ("amd64", "arm64")
+    }
+    downloads = {}
+    for entry in entries:
+        channel = entry["channel"]
+        if channel["name"] != "latest/edge":
+            continue
+        platform = channel["platform"]
+        key = (platform["name"], platform["channel"], platform["architecture"])
+        revision = entry["revision"]
+        if key not in required or revision["version"] != version:
+            raise ValueError(f"Unexpected edge platform or version: {key} {revision['version']}")
+        required.remove(key)
+        download = revision["download"]
+        downloads[revision["revision"]] = (*key[1:], download["sha3-384"], download["url"])
+    if required or len(downloads) != 4 or sorted(downloads) != sorted(tested):
+        raise ValueError(f"Expected four tested revisions for {version}, found {sorted(downloads)} on edge")
+    return downloads
+
+
+if __name__ == "__main__":
+    version = Path("VERSION").read_text().strip()
+    tested = [int(value) for value in sys.argv[1].split()]
+    entries = json.load(sys.stdin)["channel-map"]
+    for number, details in sorted(check(entries, version, tested).items()):
+        print(number, *details)
