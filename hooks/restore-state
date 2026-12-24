@@ -8,4 +8,4 @@ STATE_FILE="$SDK_STATE_DIR/hermes-gateway.was-active"
 
 # The unit is installed/enabled by setup-project. Only restart it on refresh
 # when it had been active before refresh.
-systemctl --user start hermes-gateway.service || true
+systemctl --user --machine=workshop@.host start hermes-gateway.service || true

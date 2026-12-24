@@ -33,12 +33,6 @@ chmod 700 "$HERMES_HOME/secrets"
 chmod 600 "$HERMES_HOME/secrets/.env"
 ln -sfn secrets/.env "$HERMES_HOME/.env"
 
-# Register the gateway service via Hermes itself so the installed unit always
-# matches the current upstream-generated definition. Called via $SDK/bin/hermes
-# (not the /usr/local/bin symlink) so the uv venv resolves hermes_cli correctly
-# during the hook, before the login-shell PATH is fully active.
-# Only supports interactive mode at the moment — feed answers via stdin.
-"$SDK/bin/hermes" gateway install <<'EOF'
-Y
-Y
-EOF
+# Recreate the upstream unit with this SDK's interpreter on refresh.
+# restore-state starts the service if it was previously active.
+"$SDK/bin/hermes" gateway install --force --start-on-login --no-start-now

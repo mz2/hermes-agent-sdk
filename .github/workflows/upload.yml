@@ -5,21 +5,49 @@ on:
     branches:
       - latest
   workflow_dispatch:
-    inputs:
-      branch:
-        description: "Branch name (e.g., latest)"
-        required: true
-        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  channels:
+    if: github.ref == 'refs/heads/latest'
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.tracks.outputs.release }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: tracks
+        run: |
+          bash tests/test-channels.sh
+          channels=$(bash scripts/release-channels)
+          echo "release=$channels" >> "$GITHUB_OUTPUT"
+          published=$(curl -fsS --retry 3 'https://api.charmhub.io/v2/sdks/info/hermes-agent?fields=channel-map' |
+            jq -r '.["channel-map"][].channel.track' | sort -u)
+          IFS=, read -ra targets <<< "$channels"
+          for target in "${targets[@]:1}"; do
+            track=${target%/*}
+            if ! grep -Fxq "$track" <<< "$published"; then
+              echo "$track" >> "$RUNNER_TEMP/hermes-tracks"
+            fi
+          done
+          if [[ -s "$RUNNER_TEMP/hermes-tracks" ]]; then echo "create=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Create new version tracks
+        if: steps.tracks.outputs.create == 'true'
+        env:
+          SDKCRAFT_STORE_CREDENTIALS: ${{ secrets.SDKCRAFT_STORE_CREDENTIALS_PROD }}
+        run: |
+          sudo snap install sdkcraft --classic
+          while read -r track; do
+            sdkcraft create-track hermes-agent --track "$track"
+          done < "$RUNNER_TEMP/hermes-tracks"
+
   # amd64 — GitHub-hosted ubuntu-latest. Has passwordless sudo, so we can
   # install LXD and sdkcraft per-run. Free for public repos; counts against
   # Actions minutes on private repos.
   publish-amd64:
+    needs: channels
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -34,13 +62,6 @@ jobs:
       - name: Install sdkcraft
         run: sudo snap install sdkcraft --classic
 
-      - name: Define track name
-        run: |
-          TRACK="${INPUT_BRANCH:-${GITHUB_REF#refs/heads/}}"
-          echo "TRACK=$TRACK" >> "$GITHUB_ENV"
-        env:
-          INPUT_BRANCH: ${{ inputs.branch }}
-
       - name: Pack SDKs for amd64 (all supported bases)
         run: |
           sdkcraft --verbose pack --platform ubuntu@24.04:amd64
@@ -48,11 +69,13 @@ jobs:
 
       - name: Upload amd64 SDK
         env:
+          CHANNELS: ${{ needs.channels.outputs.release }}
           SDKCRAFT_STORE_CREDENTIALS: ${{ secrets.SDKCRAFT_STORE_CREDENTIALS_PROD }}
         run: |
           for sdk in *.sdk; do
-            sdkcraft --verbose upload "$sdk" --release "${TRACK}/stable"
+            sdkcraft --verbose upload "$sdk" --release "$CHANNELS"
           done
+          if [[ -s "$RUNNER_TEMP/hermes-tracks" ]]; then echo "create=true" >> "$GITHUB_OUTPUT"; fi
 
   # arm64 — self-hosted ozymandias runner. The runner user (`runner`) needs
   # one-time host setup (run once by operator with sudo):
@@ -65,18 +88,12 @@ jobs:
   #
   # No per-run sudo. sdkcraft pack runs in managed mode (LXD).
   publish-arm64:
+    needs: channels
     runs-on: [self-hosted, arm64]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-
-      - name: Define track name
-        run: |
-          TRACK="${INPUT_BRANCH:-${GITHUB_REF#refs/heads/}}"
-          echo "TRACK=$TRACK" >> "$GITHUB_ENV"
-        env:
-          INPUT_BRANCH: ${{ inputs.branch }}
 
       - name: Pack SDKs for arm64 (all supported bases)
         run: |
@@ -85,8 +102,10 @@ jobs:
 
       - name: Upload arm64 SDK
         env:
+          CHANNELS: ${{ needs.channels.outputs.release }}
           SDKCRAFT_STORE_CREDENTIALS: ${{ secrets.SDKCRAFT_STORE_CREDENTIALS_PROD }}
         run: |
           for sdk in *.sdk; do
-            sdkcraft --verbose upload "$sdk" --release "${TRACK}/stable"
+            sdkcraft --verbose upload "$sdk" --release "$CHANNELS"
           done
+          if [[ -s "$RUNNER_TEMP/hermes-tracks" ]]; then echo "create=true" >> "$GITHUB_OUTPUT"; fi

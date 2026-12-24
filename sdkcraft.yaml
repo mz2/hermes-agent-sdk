@@ -72,7 +72,6 @@ parts:
     source: .
     build-snaps:
       - astral-uv
-      - node/22/stable
     build-environment:
       - UV_NO_EDITABLE: "1"
       - UV_PYTHON_DOWNLOADS: "manual"
@@ -87,47 +86,63 @@ parts:
       - libffi-dev
       - libolm-dev
     override-pull: |
-      # VERSION is the GitHub release tag (date-based, e.g. 2026.6.19).
-      # The PyPI package version (e.g. 0.17.0) lives inside pyproject.toml.
+      # The release tag is authoritative. The Python metadata may lag it.
       VERSION=$(cat "$CRAFT_PROJECT_DIR/VERSION")
       craftctl set version="$VERSION"
       curl -fsSL -o hermes.tar.gz \
         "https://github.com/NousResearch/hermes-agent/archive/refs/tags/v${VERSION}.tar.gz"
-      tar -xzf hermes.tar.gz --strip-components=1 -C "$CRAFT_PART_SRC"
-      rm hermes.tar.gz
+      gzip -d hermes.tar.gz
+      git get-tar-commit-id < hermes.tar > "$CRAFT_PART_SRC/release-commit"
+      tar -xf hermes.tar --strip-components=1 -C "$CRAFT_PART_SRC"
+      rm hermes.tar
     override-build: |
-      # Bundle uv-managed Python 3.12 inside the SDK — fully self-contained,
+      # Bundle uv-managed Python 3.14 inside the SDK — fully self-contained,
       # no system Python required at runtime on any base.
       # Do NOT call craftctl default: the uv plugin's built-in venv step
       # always rewrites bin/python* to the snap-internal path which is dead
       # inside a workshop. We do everything manually instead.
       export UV_PYTHON_INSTALL_DIR="$CRAFT_PART_INSTALL/python-runtime"
-      uv python install 3.12
-      PYTHON=$(uv python find 3.12)
+      uv python install 3.14
+      PYTHON=$(uv python find 3.14)
       # --seed pre-installs pip so Workshop finds it and skips ensurepip.
       uv venv --seed --allow-existing --relocatable --python "$PYTHON" "$CRAFT_PART_INSTALL"
       PYTHON_REL=$(realpath --relative-to="$CRAFT_PART_INSTALL/bin" "$PYTHON")
       ln -snf "$PYTHON_REL" "$CRAFT_PART_INSTALL/bin/python"
       ln -snf python "$CRAFT_PART_INSTALL/bin/python3"
-      ln -snf python "$CRAFT_PART_INSTALL/bin/python3.12"
-      # Single root npm install covers all workspaces (web, ui-tui, apps/shared).
+      ln -snf python "$CRAFT_PART_INSTALL/bin/python3.14"
       cd "$CRAFT_PART_SRC"
-      npm install
-      npm run build --workspace web
-      npm run build --workspace ui-tui
-      VIRTUAL_ENV="$CRAFT_PART_INSTALL" \
-        HERMES_NIX_BUILD=1 \
-        uv sync --frozen --no-dev --no-editable \
+      SITE="$CRAFT_PART_INSTALL/lib/python3.14/site-packages"
+      # Install into the relocatable venv, retaining its seeded pip.
+      UV_PROJECT_ENVIRONMENT="$CRAFT_PART_INSTALL" HERMES_NIX_BUILD=1 \
+        uv sync --frozen --no-dev --no-editable --inexact --python "$PYTHON" \
           --extra messaging --extra web --extra cron
-      # Plugin installs read Hermes' own pyproject.toml from the directory above
-      # hermes_cli/ to constrain plugin dependencies; it is not in the wheel.
-      install -m 644 "$CRAFT_PART_SRC/pyproject.toml" \
-        "$CRAFT_PART_INSTALL/lib/python3.12/site-packages/pyproject.toml"
-      # web_dist and tui_dist are absent from upstream package-data; copy manually.
-      cp -r "$CRAFT_PART_SRC/hermes_cli/web_dist" \
-        "$CRAFT_PART_INSTALL/lib/python3.12/site-packages/hermes_cli/"
-      install -D "$CRAFT_PART_SRC/ui-tui/dist/entry.js" \
-        "$CRAFT_PART_INSTALL/lib/python3.12/site-packages/hermes_cli/tui_dist/entry.js"
+      # Plugin dependency resolution needs the project files. The wheel
+      # also omits the skill trees and translation catalogs.
+      install -m 644 pyproject.toml uv.lock "$SITE/"
+      cp -r skills optional-skills locales "$SITE/"
+      # Declare a read-only Hermes payload. The CLI must keep using the SDK
+      # interpreter even after plugins cache another Python in ~/.hermes/tools.
+      # Hermes redirects writable tool installs to that per-user cache.
+      mkdir -p "$SITE/pm-tools"
+      echo '{"repo":".","store":"pm-tools"}' > "$SITE/manifest.json"
+      "$PYTHON" scripts/write_install_stamp.py --output "$SITE/install-stamp.json" \
+        --commit "$(cat release-commit)" --base-version "$(cat "$CRAFT_PROJECT_DIR/VERSION")" \
+        --update-mechanism external --source build --distance 0
+
+      # Use the release's verified Node and pnpm binaries and frozen workspace.
+      "$PYTHON" -c 'from pm import ensure; ensure("pnpm", explicit=True)'
+      PATH=$("$PYTHON" -c 'from pm import env_for; print(env_for("pnpm")["PATH"])')
+      node scripts/build/node-deps.mjs --source . --workspace ui-tui --workspace web
+      node scripts/build/web.mjs --source . --icons . --out "$SITE/hermes_cli/web_dist"
+      node scripts/build/tui.mjs --source . --out "$CRAFT_PART_BUILD/tui"
+      cp -r "$CRAFT_PART_BUILD/tui/dist" "$SITE/hermes_cli/tui_dist"
+      # uv creates an absolute minor-version alias inside python-runtime.
+      # Relocate that alias as well as the venv's bin/python link.
+      for alias in "$UV_PYTHON_INSTALL_DIR"/cpython-*; do
+        if [ -L "$alias" ]; then
+          ln -snf "$(basename "$(realpath "$alias")")" "$alias"
+        fi
+      done
       # Redirect pip installs to the writable hermes-home location at runtime.
       # pip reads this as the site-level config (sys.prefix/pip.conf) when
       # invoked via the SDK's python3 binary.
@@ -137,7 +152,7 @@ parts:
       PIPCONF
 
       # Make ~/.hermes/site-packages discoverable at Python startup.
-      cat > "$CRAFT_PART_INSTALL/lib/python3.12/site-packages/sitecustomize.py" <<'PYEOF'
+      cat > "$CRAFT_PART_INSTALL/lib/python3.14/site-packages/sitecustomize.py" <<'PYEOF'
       import os, sys
       _site = os.path.join(os.environ.get("HERMES_HOME", "/home/workshop/.hermes"), "site-packages")
       if _site not in sys.path:

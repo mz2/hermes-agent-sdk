@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Stable tags follow hermes_cli/update_channel.py. The three-digit major
+# limit excludes historical date tags such as v2026.9.24.
+set -eu
+version=$(cat VERSION)
+if [[ ! $version =~ ^([1-9][0-9]{0,2})\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo "Expected a stable Hermes release (1.0.0 or later), got '$version'" >&2
+    exit 1
+fi
+major=${BASH_REMATCH[1]}
+minor=${BASH_REMATCH[2]}
+echo "latest/stable,$major/stable,$major.$minor/stable"

@@ -1,33 +1,38 @@
 # Contributing
 
-This SDK is defined by `sdkcraft.yaml`, the `hooks/` scripts, and the bundled
-`services/` unit. The Hermes runtime is built into the SDK payload as a
-pre-built Python virtual environment.
+## Build and test
 
-## Build and try locally
-
-Build a local SDK (no Store upload) and run it against the examples:
+Work on a branch based on `latest`, which carries the Hermes release in
+`VERSION`. Use the platform matching your machine.
 
 ```bash
-git checkout latest
-sdkcraft try                 # packs amd64+arm64, registers as `try-hermes-agent`
-cd examples
-workshop launch --verbose    # first launch 5 to 10 min; refreshes are fast
-workshop connect hermes/hermes-agent:llm-backend hermes/system:llm-backend
-workshop run hermes chat
+bash tests/test-channels.sh
+sdkcraft pack --platform ubuntu@24.04:arm64
+sdkcraft test
 ```
 
-## Iterate
+For manual testing, register the resulting file with `sdkcraft try <file.sdk>`
+and use `name: try-hermes-agent` in a scratch workshop. Refer to its plugs as
+`hermes-agent:<plug>`. After changing the SDK, repack it, register the new
+file and run `workshop refresh`.
 
-Edit `sdkcraft.yaml` or `hooks/`, re-run `sdkcraft try`, then `workshop refresh`
-(not remove+launch). `setup-project` is idempotent for config/secrets/service
-provisioning.
+## Release a new version
 
-> In `connections:`, reference the plug by the SDK's real name `hermes-agent`,
-> **not** `try-hermes-agent`. The `try-` prefix is reserved in plug/slot
-> references.
+Set `VERSION` to the stable upstream tag without the leading `v`. The build
+uses this value for both the SDK version and the Hermes install stamp. The
+upstream Python package version can lag the release tag.
 
-## Submitting
+Run `bash scripts/release-channels` to preview the channels. Stable releases
+start at 1.0.0 and follow the [upstream tag format](https://github.com/NousResearch/hermes-agent/blob/v1.1.0/hermes_cli/update_channel.py).
+This excludes date tags, canaries and prereleases. The upload workflow checks the
+public channel map and requests new version tracks before building. The
+Store must allow these tracks. To create them manually, run
 
-Open issues or pull requests on the repository. CI runs `sdkcraft test` and a
-branch-parity check, so make sure both pass locally before pushing.
+```bash
+sdkcraft create-track hermes-agent --track 1 --track 1.1
+```
+
+A push to `latest` or a manual upload workflow run on that branch publishes
+each artifact once to all three channels. Keep `main` in sync except for
+`VERSION`. The scheduled Renovate workflow reads its configuration on
+`main` and proposes version changes against `latest`.
