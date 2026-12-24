@@ -17,19 +17,17 @@ experience, maintains persistent memory, and bridges to messaging platforms
 
 ## Release channels
 
-Set `channel` under `hermes-agent` in `workshop.yaml`. For Hermes 1.1.0,
-the same SDK revision goes to three stable channels per architecture and base.
+Set `channel` under `hermes-agent` in `workshop.yaml`.
 
 | Channel | Updates received |
 | --- | --- |
-| `latest/stable` | All stable releases, including new major versions |
-| `1/stable` | Minor and patch releases in 1.x |
-| `1.1/stable` | Patch releases in 1.1.x |
+| `latest/stable` | Tested releases, including new major versions |
+| `latest/edge` | New builds from the SDK's `latest` branch for testing |
 
-For example, 1.2.0 updates `latest/stable`, `1/stable` and `1.2/stable`.
-Users on `1.1/stable` stay on the last published 1.1 release. Versioned
-tracks limit which releases you receive. They do not guarantee backports.
-Each package pins one upstream tag. Run `workshop refresh` to update.
+Each SDK revision bundles one upstream release. Run `workshop refresh` to
+apply changes. Test edge in a separate Workshop to keep your usual
+environment on stable. Major tracks such as `1/stable` are planned,
+pending Store approval.
 
 ## Quick Start
 

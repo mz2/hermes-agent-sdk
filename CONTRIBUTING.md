@@ -22,20 +22,24 @@ Set `VERSION` to the stable upstream tag without the leading `v`. The build
 uses this value for both the SDK version and the Hermes install stamp. The
 upstream Python package version can lag the release tag.
 
-Run `bash scripts/release-channels` to preview the channels. Stable releases
-start at 1.0.0 and follow the [upstream tag format](https://github.com/NousResearch/hermes-agent/blob/v1.1.0/hermes_cli/update_channel.py).
-This excludes date tags, canaries and prereleases. The upload workflow checks the
-public channel map and requests new version tracks before building. If the Store reports
-missing guardrails, the workflow warns and publishes only to `latest/stable`.
-Request major and major.minor guardrails for `hermes-agent` from the Store
-maintainers, then rerun the workflow on `latest`. To create the tracks
-manually, run
+1. Push the version change to `latest`. The **Publish SDK to edge** workflow
+   builds Ubuntu 24.04 and 26.04 for amd64 and arm64 and uploads each SDK to
+   `latest/edge`. Keep `main` in sync except for `VERSION`.
+2. Record the four edge revision numbers from the [Store channel map](https://api.charmhub.io/v2/sdks/info/hermes-agent?fields=channel-map,version).
+   Test those packages in a scratch Workshop using `channel: latest/edge`.
+   Run Medic's integration tests separately before promoting.
+3. In GitHub Actions, select **Promote SDK**, then **Run workflow**.
+   Choose the `latest` branch and enter the four tested revision numbers
+   separated by spaces. The equivalent CLI command is
+   `gh workflow run promote.yml --ref latest -f revisions="REV1 REV2 REV3 REV4"`.
+4. The workflow verifies the edge revisions, platforms and version, checks
+   each download's SHA3-384 digest and SDK metadata, and runs Hermes on
+   native runners. It checks edge again before releasing the same revisions
+   to `latest/stable`. Verify all four revisions in the Store. Releases happen
+   one at a time, so a Store error can leave a partial rollout.
 
-```bash
-sdkcraft create-track hermes-agent --track 1 --track 1.1
-```
-
-A push to `latest` or a manual upload workflow run on that branch publishes
-each artifact once to the selected channels. Keep `main` in sync except for
-`VERSION`. The scheduled Renovate workflow reads its configuration on
-`main` and proposes version changes against `latest`.
+`bash scripts/release-channels` previews the intended stable channels for
+the [upstream tag format](https://github.com/NousResearch/hermes-agent/blob/v1.1.1/hermes_cli/update_channel.py).
+Only `latest/stable` is enabled for promotion while major tracks await Store
+approval. Renovate reads its configuration on `main` and proposes version
+changes against `latest`.

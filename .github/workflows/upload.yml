@@ -1,4 +1,4 @@
-name: Build and Upload SDK
+name: Publish SDK to edge
 
 on:
   push:
@@ -7,45 +7,16 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: hermes-sdk-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   channels:
     if: github.ref == 'refs/heads/latest'
     runs-on: ubuntu-latest
-    outputs:
-      release: ${{ steps.tracks.outputs.release }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Install sdkcraft
-        run: sudo snap install sdkcraft --classic
-      - run: bash tests/test-channels.sh
-      - name: Prepare stable channels
-        id: tracks
-        env:
-          SDKCRAFT_STORE_CREDENTIALS: ${{ secrets.SDKCRAFT_STORE_CREDENTIALS_PROD }}
-        run: |
-          set -o pipefail
-          channels=$(bash scripts/release-channels)
-          published=$(curl -fsS --retry 3 'https://api.charmhub.io/v2/sdks/info/hermes-agent?fields=channel-map' |
-            jq -r '.["channel-map"][].channel.track' | sort -u)
-          IFS=, read -ra targets <<< "$channels"
-          missing=()
-          for target in "${targets[@]:1}"; do
-            track=${target%/*}
-            if ! grep -Fxq "$track" <<< "$published"; then
-              missing+=(--track "$track")
-            fi
-          done
-          if (( ${#missing[@]} )); then
-            if ! sdkcraft create-track hermes-agent "${missing[@]}" 2>&1 | tee "$RUNNER_TEMP/track-result"; then
-              grep -q 'missing-guardrails:' "$RUNNER_TEMP/track-result" || exit 1
-              echo "::warning::The Store requires track guardrails. Publishing to latest/stable only."
-              channels=latest/stable
-            fi
-          fi
-          echo "release=$channels" >> "$GITHUB_OUTPUT"
+      - run: bash tests/test-channels.sh && bash scripts/release-channels
 
   # amd64 — GitHub-hosted ubuntu-latest. Has passwordless sudo, so we can
   # install LXD and sdkcraft per-run. Free for public repos; counts against
@@ -73,11 +44,10 @@ jobs:
 
       - name: Upload amd64 SDK
         env:
-          CHANNELS: ${{ needs.channels.outputs.release }}
           SDKCRAFT_STORE_CREDENTIALS: ${{ secrets.SDKCRAFT_STORE_CREDENTIALS_PROD }}
         run: |
-          for sdk in *.sdk; do
-            sdkcraft --verbose upload "$sdk" --release "$CHANNELS"
+          for sdk in hermes-agent_amd64_ubuntu@{24.04,26.04}.sdk; do
+            sdkcraft --verbose upload "$sdk" --release latest/edge
           done
 
   # arm64 — self-hosted ozymandias runner. The runner user (`runner`) needs
@@ -105,9 +75,8 @@ jobs:
 
       - name: Upload arm64 SDK
         env:
-          CHANNELS: ${{ needs.channels.outputs.release }}
           SDKCRAFT_STORE_CREDENTIALS: ${{ secrets.SDKCRAFT_STORE_CREDENTIALS_PROD }}
         run: |
-          for sdk in *.sdk; do
-            sdkcraft --verbose upload "$sdk" --release "$CHANNELS"
+          for sdk in hermes-agent_arm64_ubuntu@{24.04,26.04}.sdk; do
+            sdkcraft --verbose upload "$sdk" --release latest/edge
           done
