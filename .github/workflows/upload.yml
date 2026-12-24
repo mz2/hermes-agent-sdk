@@ -26,6 +26,7 @@ jobs:
         env:
           SDKCRAFT_STORE_CREDENTIALS: ${{ secrets.SDKCRAFT_STORE_CREDENTIALS_PROD }}
         run: |
+          set -o pipefail
           channels=$(bash scripts/release-channels)
           published=$(curl -fsS --retry 3 'https://api.charmhub.io/v2/sdks/info/hermes-agent?fields=channel-map' |
             jq -r '.["channel-map"][].channel.track' | sort -u)
