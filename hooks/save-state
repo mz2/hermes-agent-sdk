@@ -6,6 +6,7 @@ trap 'exit 0' ERR
 STATE_FILE="$SDK_STATE_DIR/hermes-gateway.was-active"
 rm -f "$STATE_FILE"
 
-if systemctl --user is-active --quiet hermes-gateway.service; then
+# Workshop runs state hooks as root. The gateway belongs to the workshop user.
+if systemctl --user --machine=workshop@.host is-active --quiet hermes-gateway.service; then
     : > "$STATE_FILE"
 fi

@@ -2,8 +2,6 @@ name: Renovate
 
 on:
   schedule:
-    # Every 6 hours — Hermes Agent ships calver releases frequently
-    # (often multiple per day during active development).
     - cron: "0 */6 * * *"
   workflow_dispatch:
     inputs:
